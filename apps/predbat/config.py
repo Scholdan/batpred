@@ -3022,6 +3022,12 @@ APPS_SCHEMA = {
         "description": "Named future load deltas added to the house load forecast, for known loads history does not capture such as cooking or hot water. Each item can be updated from Home Assistant with select.predbat_load_forecast_delta_api.",
     },
     "house_load_additional_flexible_max_hours": {"type": "integer", "description": "Maximum hours ahead to search and place a flexible named load. Defaults to the forecast horizon; an earlier done-by deadline takes precedence."},
+    "load_filter_energy": {
+        "type": "sensor|sensor_list",
+        "sensor_type": "float",
+        "transient_ok": True,
+        "description": "Cumulative appliance energy sensors whose measured consumption is excluded from historical household load and Load ML training. Supply future appliance demand separately.",
+    },
     "ge_cloud_data": {"type": "boolean", "description": "Uses GivEnergy Cloud daily energy data instead of the configured load_today, import_today and export_today entities."},
     "ge_cloud_serial": {"type": "string", "empty": False, "description": "GivEnergy inverter serial number used when requesting data from GivEnergy Cloud."},
     "ge_cloud_key": {"type": "string", "empty": False, "description": "API credential used to authenticate requests to GivEnergy Cloud."},
