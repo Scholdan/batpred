@@ -67,6 +67,7 @@ from utils import (
 )
 from config import INVERTER_DEF
 from prediction import Prediction
+from predheat_shadow import clear_joint_heating_shadow, prepare_joint_heating_shadow
 from prediction_batch import export_end_soc_from_series, prediction_cache_key
 from prediction_kernel import kernel_status_summary, set_window_start
 from predbat_metrics import metrics
@@ -2899,6 +2900,20 @@ class Plan:
             pv_forecast_minute10_step = self.step_data_history(self.pv_forecast_minute10, self.minutes_now, forward=True, cloud_factor=min(self.metric_cloud_coverage + CLOUD_FACTOR_PV10, 1.0) if self.metric_cloud_coverage else None, flip=True)
             pv_forecast_minute90_step = self.step_data_history(self.pv_forecast_minute90, self.minutes_now, forward=True, cloud_factor=self.metric_cloud_coverage)
 
+        predheat_config = self.args.get("predheat")
+        joint_heating_enabled = isinstance(predheat_config, dict) and predheat_config.get("joint_planning", False)
+        joint_non_heating_loads = (load_minutes_step, load_minutes_step10, load_minutes_step90) if joint_heating_enabled else None
+        if joint_heating_enabled:
+            load_minutes_step, load_minutes_step10, load_minutes_step90 = prepare_joint_heating_shadow(
+                self,
+                joint_non_heating_loads,
+                (pv_forecast_minute_step, pv_forecast_minute10_step, pv_forecast_minute90_step),
+                evaluate=False,
+                refresh_inputs=publish,
+            )
+        elif publish and getattr(self, "joint_heating_plan", {}).get("state") not in (None, "disabled"):
+            clear_joint_heating_shadow(self, "disabled")
+
         # With a site import limit, re-plan the cars against this final house load forecast so cars plus house
         # stay under the limit in every slot - they were first planned against an earlier forecast (#5490)
         self.recap_car_slots_for_site_import(load_minutes_step)
@@ -2999,6 +3014,13 @@ class Plan:
             flexible_changed, load_minutes_step, load_minutes_step10, selected_load_adjust = self.select_flexible_additional_loads(load_minutes_step, load_minutes_step10, pv_forecast_minute_step, pv_forecast_minute10_step, persist=publish)
             if flexible_changed:
                 load_minutes_step90 = self.add_additional_load_to_step_data(load_minutes_step90, selected_load_adjust, allow_negative=True)
+                if joint_non_heating_loads is not None:
+                    joint_non_heating_loads = tuple(self.add_additional_load_to_step_data(values, selected_load_adjust, allow_negative=True) for values in joint_non_heating_loads)
+                self.recap_car_slots_for_site_import(load_minutes_step)
+                cancel_slots = self.car_cancel_slots(threshold=cancel_threshold)
+                self.car_cancel_keys = frozenset((slot.car_n, slot.index) for slot in cancel_slots)
+                car_slots_model = self.car_charging_slots_model()
+                car_cancel = build_car_cancel_table(self, car_slots_model, cancel_slots, threshold=cancel_threshold)
                 self.load_minutes_step = load_minutes_step
                 self.load_minutes_step10 = load_minutes_step10
                 self.load_minutes_step90 = load_minutes_step90
@@ -3019,6 +3041,15 @@ class Plan:
                 )
                 preclip_new = self.optimise_best_windows_once(metric, metric_keep, debug_mode)
                 self.plan_preclip = self.retain_best_plan(plan_prev, preclip_prev, preclip_new, debug_mode)
+
+        if joint_non_heating_loads is not None and recompute and publish:
+            prepare_joint_heating_shadow(
+                self,
+                joint_non_heating_loads,
+                (pv_forecast_minute_step, pv_forecast_minute10_step, pv_forecast_minute90_step),
+                evaluate=True,
+                refresh_inputs=False,
+            )
 
         # The runs from here on publish the plan, so they use the rates with saving sessions valued at their real reward (#2090)
         if publish:
