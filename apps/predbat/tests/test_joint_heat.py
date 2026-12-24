@@ -509,6 +509,54 @@ def _runtime_full_plan(base):
         assert "results" not in base.ha_interface.dummy_items[adapter.prefix + ".joint_plan"]
 
 
+def _runtime_flexible_profile_precedes_joint_search(base):
+    """Joint evaluation receives the final flexible profile without native heat embedded in it."""
+    from types import MethodType
+
+    from predheat_joint import plan_joint_heating
+    from predheat_model import simulate_heating
+
+    base = _engine(base)
+    base.calculate_savings = False
+    base.load_forecast_only = True
+    base.load_forecast = {}
+    base.load_minutes = {}
+    base.house_load_additional_forecast_adjust = {}
+    base.pv_forecast_minute = {minute: 0.0 for minute in range(1440)}
+    base.pv_forecast_minute10 = dict(base.pv_forecast_minute)
+    base.pv_forecast_minute90 = dict(base.pv_forecast_minute)
+    base.plan_valid = False
+    base.plan_last_updated_minutes = 0
+    base.update_pending = False
+    selected_kwh = 0.1
+    per_minute = selected_kwh * base.plan_interval_minutes / 5.0
+    selected_adjust = {minute: per_minute for minute in range(5)}
+
+    def select_flexible(planner, load_step, load_step10, _pv_step, _pv_step10, persist=True):
+        """Return one deterministic selected profile at the planner boundary."""
+        return (
+            True,
+            planner.add_additional_load_to_step_data(load_step, selected_adjust),
+            planner.add_additional_load_to_step_data(load_step10, selected_adjust),
+            selected_adjust,
+        )
+
+    base.select_flexible_additional_loads = MethodType(select_flexible, base)
+    try:
+        with _runtime_source(base) as adapter:
+            base.args["predheat"]["joint_max_evaluations"] = 1
+            native = simulate_heating(adapter.model_input)
+            with patch("predheat_shadow.plan_joint_heating", wraps=plan_joint_heating) as search:
+                assert base.calculate_plan(recompute=True, publish=True) is True
+            assert search.call_count == 1
+            shadow = search.call_args.args[0]
+            assert isclose(shadow.load_minutes_step[0], selected_kwh, abs_tol=1e-12)
+            assert isclose(base.load_minutes_step[0], selected_kwh + native.intervals[0].electrical_kwh, abs_tol=1e-12)
+            assert adapter.updates == [False]
+    finally:
+        del base.select_flexible_additional_loads
+
+
 def _runtime_invalidation(base):
     """Input and refresh failures replace old successful previews, preserving live planning state."""
     from predheat_shadow import prepare_joint_heating_shadow
@@ -870,6 +918,36 @@ def _battery_native_seed(base):
         del base.optimise_all_windows
 
 
+def _battery_candidate_rebuilds_car_context(base):
+    """Each shadow battery trial re-caps cars and rebuilds cancellation from candidate heat."""
+    from types import MethodType
+
+    from car_cancel import build_car_cancel_table
+    from predheat_battery import BatteryHeatEvaluator
+
+    base = _engine(base)
+    before = _snapshot(base)
+    native_recap = type(base).recap_car_slots_for_site_import
+    recapped_loads = []
+
+    def checked_recap(planner, load_step):
+        """Record the candidate load before invoking the native site-import re-cap."""
+        recapped_loads.append(load_step[0])
+        return native_recap(planner, load_step)
+
+    base.recap_car_slots_for_site_import = MethodType(checked_recap, base)
+    heating = (0.2,) + (0.0,) * (base.forecast_minutes // 5 - 1)
+    try:
+        evaluator = BatteryHeatEvaluator(base, base.load_minutes_step, base.load_minutes_step10, base.load_minutes_step90)
+        with patch("predheat_battery.build_car_cancel_table", wraps=build_car_cancel_table) as cancel_table:
+            evaluator.evaluate(heating)
+        assert recapped_loads == [base.load_minutes_step[0] + heating[0]]
+        assert cancel_table.call_count == 1
+        _unchanged(base, before)
+    finally:
+        del base.recap_car_slots_for_site_import
+
+
 def _runtime_preview_attribute_size(base):
     """Keep the published preview bounded while retaining its full internal trajectory."""
     import json
@@ -1108,7 +1186,9 @@ def run_joint_heat_tests(my_predbat):
         ("runtime_preview_attribute_size", lambda: _runtime_preview_attribute_size(my_predbat)),
         ("runtime_timer_completion_race", lambda: _runtime_timer_completion_race(my_predbat)),
         ("runtime_preview_parameter_failures", lambda: _runtime_preview_parameter_failures(my_predbat)),
+        ("runtime_flexible_profile_precedes_joint_search", lambda: _runtime_flexible_profile_precedes_joint_search(my_predbat)),
         ("runtime_setback_preview", lambda: _runtime_setback_preview(my_predbat)),
+        ("battery_candidate_rebuilds_car_context", lambda: _battery_candidate_rebuilds_car_context(my_predbat)),
         ("battery_re-optimises", lambda: _battery_reoptimises(my_predbat)),
         ("cheap_deadline", lambda: _cheap_deadline(my_predbat)),
         ("pv_export", lambda: _pv_export(my_predbat)),

@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from types import MethodType
 from typing import Any
 
+from car_cancel import build_car_cancel_table
 from const import EXPORT_MODE_IDLE, PREDICT_STEP
-from prediction import Prediction, build_car_cancel_table
+from prediction import Prediction
 from utils import clone_windows, pack_export_limit, remove_intersecting_windows
 
 
