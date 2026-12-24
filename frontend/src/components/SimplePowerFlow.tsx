@@ -44,7 +44,7 @@ function FlowNode({ x, y, label, value, tone, icon, soc, socTone, direction }: {
     <text y="23" className={`simple-node-power ${value === 'Idle' ? 'is-muted' : ''}`}>
       {direction && <tspan aria-hidden="true">{direction === 'Importing' || direction === 'Charging' ? '↓ ' : '↑ '}</tspan>}{value}
     </text>
-    {label !== 'Home' && <text y={label === 'Solar' || label === 'ASHP' ? -53 : 63} className="simple-node-label">{label}</text>}
+    {label !== 'Home' && <text y={label === 'Solar' || label === 'Heat pump' ? -53 : 63} className="simple-node-label">{label}</text>}
   </g>
 }
 
@@ -70,7 +70,7 @@ function SimplePowerFlow({ data, socBoundaries }: { data: PowerFlowData; socBoun
       <FlowNode x={300} y={54} label="Solar" value={formatPower(data.pv_power)} tone="flow-solar" icon={faSolarPanel} />
       <FlowNode x={300} y={326} label="Battery" value={formatPower(data.battery_power)} tone={batteryTone} icon={getBatteryIcon(data.soc_percent)} soc={data.soc_percent} socTone={socTone} direction={Math.abs(data.battery_power) >= 10 ? data.battery_charging ? 'Charging' : data.battery_discharging ? 'Discharging' : undefined : undefined} />
       <FlowNode x={490} y={190} label="Home" value={formatPower(flow.home)} tone="flow-home" icon={faHouse} />
-      {data.ashp && <FlowNode x={490} y={54} label="ASHP" value={data.ashp.power === null ? '—' : flow.heatPump < 100 ? 'Idle' : formatPower(flow.heatPump)} tone="flow-heat-pump" icon={faFan} />}
+      {data.ashp && <FlowNode x={490} y={54} label="Heat pump" value={data.ashp.power === null ? '—' : flow.heatPump < 100 ? 'Idle' : formatPower(flow.heatPump)} tone="flow-heat-pump" icon={faFan} />}
       {data.car.configured && <FlowNode x={490} y={326} label="Car" value={flow.car < 100 ? 'Idle' : formatPower(flow.car)} tone="flow-car" icon={faCar} />}
     </svg>
     {hasDevices && <label className="simple-flow-subtract">
